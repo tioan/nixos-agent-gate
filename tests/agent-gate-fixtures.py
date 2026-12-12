@@ -1,7 +1,7 @@
 """Archives for tests/agent-gate-dispatcher.nix: one good tree, one archive
 per thing the gate must refuse, and uploads around the size limit.
 
-Usage: agent-gate-fixtures.py <directory> <limit in bytes>
+Usage: agent-gate-fixtures.py <directory> <limit in bytes> <unpacked limit in bytes> <members>
 Plain Python tarfile, so it runs the same on Linux and macOS and needs no
 root for device nodes, fifos or links: only the archive is written.
 """
@@ -15,6 +15,8 @@ import tarfile
 
 out = sys.argv[1]
 limit = int(sys.argv[2])
+unpacked = int(sys.argv[3])
+members = int(sys.argv[4])
 
 
 def reg(name, data=b"x\n", mode=0o644):
@@ -89,6 +91,20 @@ write("dotgit.tgz", tgz([reg("a.txt"), reg(".git/config", b"[core]\n")]))
 write("dotgit-upper.tgz", tgz([reg("a.txt"), reg(".GIT/config", b"[core]\n\tfsmonitor = false\n")]))
 write("dotgit-nested.tgz", tgz([reg("sub/.git/config", b"[core]\n")]))
 write("garbage.tgz", b"this is not an archive\n")
+# Names that are not plain printable ASCII: tar lists them as escapes.
+write("nonascii.tgz", tgz([reg("a.txt"), reg("caf\u00e9.txt")]))
+write("backslash.tgz", tgz([reg("a.txt"), reg("a\\b.txt")]))
+# Highly compressible, so the upload limit does not get in the way: the
+# members add up to exactly the unpacked limit, or one byte more.
+write("unpacked-exact.tgz", tgz([reg("zeros", b"\0" * unpacked)]))
+write("unpacked-over.tgz", tgz([reg("zeros", b"\0" * (unpacked + 1))]))
+write(
+    "unpacked-split-over.tgz",
+    tgz([reg("z1", b"\0" * (unpacked // 2)), reg("z2", b"\0" * (unpacked // 2 + 1))]),
+)
+# Exactly `members` members, and one more.
+write("members-exact.tgz", tgz([reg("f%d" % i) for i in range(members)]))
+write("members-over.tgz", tgz([reg("f%d" % i) for i in range(members + 1)]))
 
 
 def sized(n):

@@ -14,8 +14,11 @@
 #   selftest                      prints "agent-gate ok"
 #   sync <name>                   stdin: tar.gz of a tree, plain files and
 #                                 directories only (no absolute or .. path,
-#                                 no links, no special files, no .git,
-#                                 `._*` dropped), at most uploadLimit MiB;
+#                                 no links, no special files, no .git, names
+#                                 in printable ASCII without backslash,
+#                                 `._*` dropped), at most uploadLimit MiB,
+#                                 unpackedLimit MiB in total and maxMembers
+#                                 members;
 #                                 unpacked to <scratchDir>/<name>, a git tree
 #                                 (a flake sees tracked files only) plus a
 #                                 copy <name>.orig
@@ -42,8 +45,9 @@
 # or evaluates the tree (a flake check, say), that is code execution as the
 # user. The key's protection is the boundary here; the fixed command list
 # limits mistakes and keeps the log readable (<logDir>/gate.log), it does
-# not stop a holder of the key. The size of an upload is limited, the size
-# of what it unpacks to is not.
+# not stop a holder of the key. The size of an upload, the total size of
+# what it unpacks to and the number of members are limited, from the tar
+# listing and before anything is unpacked.
 {
   config,
   lib,
@@ -160,13 +164,16 @@ let
                 export LC_ALL=C
                 # sshd starts the forced command with a minimal PATH; the
                 # tools above come first, these are for the commands.
-                export PATH="$PATH:${lib.concatStringsSep ":" cfg.extraPath}"
+                # The entries are single-quoted on purpose, whatever they hold.
+                # shellcheck disable=SC2016
+                export PATH="$PATH"${lib.concatMapStrings (d: ":" + lib.escapeShellArg d) cfg.extraPath}
                 root=${scratchWord}
                 logdir=${logWord}
                 log="$logdir/gate.log"
                 mkdir -p "$root" "$logdir"
                 chmod 700 "$root" "$logdir"
                 max_upload=$((${toString cfg.uploadLimit} * 1024 * 1024))
+                max_unpacked=$((${toString cfg.unpackedLimit} * 1024 * 1024))
                 die() {
                   echo "agent-gate: $*" >&2
                   exit 64
@@ -212,6 +219,28 @@ let
                   if grep -Evq '^[-d]' <<<"$kinds"; then
                     die "archive has links or special files"
                   fi
+                  # Printable ASCII names only. tar lists anything else as a
+                  # backslash escape, so a backslash is refused too. A name
+                  # with a code point some file systems ignore (HFS+) could
+                  # otherwise pass for another one, a disguised .git say.
+                  if grep -Eq '[^ -~]|[\]' <<<"$names"; then
+                    die "archive has a name that is not plain printable ASCII"
+                  fi
+                  # The size of what it unpacks to, and the number of
+                  # members, before anything is written. Fail closed: a
+                  # line whose size cannot be read refuses the archive.
+                  members=0
+                  total=0
+                  while IFS= read -r line; do
+                    [[ $line =~ \ ([0-9]+)\ [0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}\  ]] ||
+                      die "cannot read the archive listing"
+                    # 15 digits keep the sum far from an overflow.
+                    [[ ''${#BASH_REMATCH[1]} -le 15 ]] || die "archive has a member that is too large"
+                    members=$((members + 1))
+                    total=$((total + BASH_REMATCH[1]))
+                    [[ $members -le ${toString cfg.maxMembers} ]] || die "archive has more than ${toString cfg.maxMembers} members"
+                    [[ $total -le $max_unpacked ]] || die "archive unpacks to more than ${toString cfg.unpackedLimit} MiB"
+                  done <<<"$kinds"
                   # The tree gets its own .git below; one from the archive
                   # could carry git configuration that runs programs. Case-insensitive:
                   # on APFS `.GIT` is the same directory.
@@ -262,9 +291,14 @@ let
                     [[ -d $mirror ]] || git init -q --bare "$mirror"
                     refspec="+refs/heads/$branch:refs/heads/$branch"
                     if [[ -z $repo ]]; then
-                      GIT_SSH_COMMAND=${lib.escapeShellArg privateSsh} GIT_TERMINAL_PROMPT=0 \
-                        timeout 300 git -c credential.helper= -c transfer.fsckObjects=true -C "$mirror" \
-                        fetch -q --no-tags --depth 1 "$url" "$refspec"
+                      # Like the public branch: no global or system git
+                      # configuration (an insteadOf there could redirect the
+                      # URL), ssh and nothing else. The key comes from
+                      # GIT_SSH_COMMAND.
+                      GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+                        GIT_SSH_COMMAND=${lib.escapeShellArg privateSsh} GIT_TERMINAL_PROMPT=0 \
+                        timeout 300 git -c credential.helper= -c protocol.allow=never -c protocol.ssh.allow=always \
+                        -c transfer.fsckObjects=true -C "$mirror" fetch -q --no-tags --depth 1 "$url" "$refspec"
                     else
                       # HTTPS and nothing else: no global or system git
                       # configuration (an insteadOf there could turn the URL
@@ -366,6 +400,19 @@ in
       type = lib.types.ints.positive;
       default = 300;
       description = "Largest upload `sync` takes, in MiB. A larger one is refused.";
+    };
+    unpackedLimit = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 2048;
+      description = ''
+        Largest total size of the members of an archive (`sync` and `fetch`),
+        in MiB, checked from the listing before anything is unpacked.
+      '';
+    };
+    maxMembers = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 200000;
+      description = "Most members (files and directories) an archive may have.";
     };
     extraPath = lib.mkOption {
       type = lib.types.listOf lib.types.str;

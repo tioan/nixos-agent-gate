@@ -154,8 +154,8 @@ Built in, and not configurable away:
 | Request | What it does |
 |---|---|
 | `selftest` | Prints `agent-gate ok`. |
-| `sync <name>` | Reads a `tar.gz` from stdin and unpacks it to `<scratchDir>/<name>` as a git tree, plus a copy `<name>.orig`. Plain files and directories only: no absolute or `..` path, no links, no special files, no `.git`; `._*` files are dropped; at most `uploadLimit` MiB (a larger upload is refused, not cut short). |
-| `fetch <name> <branch> [repo]` | The gate fetches the branch itself and unpacks it like `sync`. Without `repo`: the private repository (`fetch.private`, with its own key). With `repo`: one of `fetch.publicRepos`, over HTTPS, without a key and without the user's git configuration. |
+| `sync <name>` | Reads a `tar.gz` from stdin and unpacks it to `<scratchDir>/<name>` as a git tree, plus a copy `<name>.orig`. Plain files and directories only: no absolute or `..` path, no links, no special files, no `.git`; names in printable ASCII without a backslash; `._*` files are dropped; at most `uploadLimit` MiB (a larger upload is refused, not cut short), `unpackedLimit` MiB in total and `maxMembers` members, checked from the listing before anything is unpacked. |
+| `fetch <name> <branch> [repo]` | The gate fetches the branch itself and unpacks it like `sync`. Without `repo`: the private repository (`fetch.private`, over ssh with its own key, without the user's git configuration). With `repo`: one of `fetch.publicRepos`, over HTTPS, without a key and without the user's git configuration. |
 | `clean <name>` | Removes a tree that `sync` or `fetch` made. |
 | `cleanall` | Removes all such trees. Fetch mirrors, the log and anything else stay. |
 
@@ -196,7 +196,7 @@ get mode 700.
 `fetch.private` takes `url`, `identityFile` (passed as `ssh -i` with
 `IdentitiesOnly`) and `sshProgram` (default: OpenSSH from nixpkgs; a Mac may
 want `/usr/bin/ssh` to use the system's agent). `extraPath` lists directories
-added to the end of `PATH`, because sshd starts the forced command with a
+added to the end of `PATH` (each entry is quoted, nothing in it is run), because sshd starts the forced command with a
 minimal one; the default has the Nix profile and `/run/current-system/sw/bin`.
 
 `services.agentGate.package` is the dispatcher (`bin/agent-gate`), read-only.
@@ -209,7 +209,7 @@ What the gate does not make safe: whoever holds the key makes the host run
 what your commands run, on a tree of their choosing. If a command builds or
 evaluates a tree, that is code execution as the user. The key's protection
 is the boundary; the command list limits mistakes and keeps the log readable.
-The size of an upload is limited, the size of what it unpacks to is not.
+The size of an upload, the total size of what it unpacks to (`unpackedLimit`, default 2048 MiB) and the number of members (`maxMembers`, default 200000) are limited. A key holder can still fill the disk through what the commands build.
 
 ## Tests
 
@@ -222,7 +222,7 @@ The size of an upload is limited, the size of what it unpacks to is not.
 | `agent-test-isolation` | The network rules range by range for the user and for the build users, real fixed-output builds, IPv6, loopback, `hiddenPaths` (also for the user's subordinate uids), `denyAddresses`. |
 | `agent-vm` | The module builds to `bin/run-<host>-vm`; the key unit turns `agent_vm_key=` into an authorized key. |
 
-| `agent-gate-dispatcher` | The gate's script without a VM, also on `aarch64-darwin`: invalid words, unknown commands, archives with `..`, absolute paths, links, special files or a `.git`, the size limit to the byte, `clean`/`cleanall`, `fetch` (allowlist, private repository, the user's git configuration ignored), the command table, directory resolution. Then the same tests against copies of the script with one protection removed each (the word check, the path, link and `.git` refusals, the size limit, git hardening, the allowlist, log sanitising, tree replacement); each copy has to fail. |
+| `agent-gate-dispatcher` | The gate's script without a VM, also on `aarch64-darwin`: invalid words, unknown commands, archives with `..`, absolute paths, links, special files, a `.git` or names that are not printable ASCII, the upload limit to the byte, the unpacked size and member limits, `clean`/`cleanall`, `fetch` (allowlist, private repository over a fake ssh, the user's git configuration ignored for both), `extraPath` quoting, the command table, directory resolution. Then the same tests against copies of the script with one protection removed each (the word check, the path, link and `.git` refusals, the size limits, the name rule, git hardening (public and private), the allowlist, log sanitising, tree replacement); each copy has to fail. |
 | `agent-gate` | NixOS VM test with a server and a client: forced command, `restrict` (no pty, no forwarding), `from=` (the same key from a second address is refused), a key that is not listed, a repo off the allowlist. |
 | `agent-gate-broken-from`, `agent-gate-broken-restrict`, `agent-gate-broken-allowlist` | The VM test with that protection broken; they pass only if the test fails. |
 | `agent-gate-darwin-eval` | The module in a nix-darwin configuration (evaluation only, on Linux and macOS): the key line, the primary user, no user created, and an assertion for a configuration without keys. |

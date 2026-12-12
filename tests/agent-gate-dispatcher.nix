@@ -7,8 +7,11 @@
 #    a .git: refused, and nothing is written; `._*` dropped; the size limit
 #    to the byte;
 #  - clean and cleanall touch trees only;
-#  - fetch: the allowlist, the private repository, and that git's own
-#    configuration of the user is ignored;
+#  - names that are not printable ASCII, the unpacked size and the number of
+#    members refused from the listing;
+#  - fetch: the allowlist, the private repository (over a fake ssh), and that
+#    git's own configuration of the user is ignored, public and private;
+#  - extraPath entries are quoted;
 #  - the command table (argument counts, stdin, path, AGENT_GATE_ROOT);
 #  - directories: XDG defaults, home-manager's, absolute, relative or empty
 #    counting as unset;
@@ -59,6 +62,8 @@ let
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemo0 test"
     ];
     uploadLimit = 1;
+    unpackedLimit = 2;
+    maxMembers = 50;
     fetch.publicRepos.demo = "https://127.0.0.1:1/demo.git";
   };
   commands = {
@@ -85,16 +90,47 @@ let
     noin = {
       script = "cat";
     };
+    showpath = {
+      script = ''echo "$PATH"'';
+    };
   };
 
-  main = evalGate [ ] (base // { inherit commands; });
+  # Entries with a space and a command substitution: each is one quoted word
+  # of PATH, nothing in it is run.
+  oddPath = [
+    "/nonexistent/odd dir"
+    "/nonexistent/$(echo pwned >&2)x"
+  ];
+  main = evalGate [ ] (
+    base
+    // {
+      inherit commands;
+      extraPath = oddPath;
+    }
+  );
+
+  # An ssh that is no ssh: it skips the options and the host and runs the
+  # command it is given on this machine, so the private repository (an ssh
+  # URL) can be fetched without a server.
+  fakeSsh = pkgs.writeShellScript "fake-ssh" ''
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -o | -i | -p) shift 2 ;;
+        -*) shift ;;
+        *) break ;;
+      esac
+    done
+    shift # the host
+    exec sh -c "$*"
+  '';
   private = evalGate [ ] (
     base
     // {
       fetch = base.fetch // {
         private = {
-          url = "file://${srcDir}/src.git";
+          url = "ssh://localhost${srcDir}/src.git";
           identityFile = "/nonexistent/key";
+          sshProgram = "${fakeSsh}";
         };
       };
     }
@@ -189,6 +225,7 @@ pkgs.runCommand "agent-gate-dispatcher"
     dir_abs_log = "${scratchRoot}/log";
     dir_hm_cache = "${scratchRoot}/xdg-cache";
     dir_hm_state = "${scratchRoot}/xdg-state";
+    fake_ssh = "${fakeSsh}";
     fixtures = ./agent-gate-fixtures.py;
   }
   ''

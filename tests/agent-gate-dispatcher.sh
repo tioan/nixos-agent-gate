@@ -24,7 +24,10 @@ export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 fx=$work/fx
 mkdir -p "$fx"
 limit=$((1024 * 1024))
-python3 "$fixtures" "$fx" "$limit" || exit 1
+# Must match unpackedLimit (MiB) and maxMembers in tests/agent-gate-dispatcher.nix.
+unpacked=$((2 * 1024 * 1024))
+members=50
+python3 "$fixtures" "$fx" "$limit" "$unpacked" "$members" || exit 1
 
 # The gates with absolute directories were built with a placeholder root.
 # Point them (and the dir_* variables) at a directory of this build.
@@ -186,6 +189,19 @@ suite() {
   absent "$root/huge" "an over-limit upload left a tree"
   accepted "sync below" "synced" "$fx/below.tgz"
   ls "$root"/upload.* >/dev/null 2>&1 && bad "upload files left behind: $(ls "$root")"
+  # sync: names, total unpacked size and number of members, all from the
+  # listing: a refused archive leaves nothing.
+  for f in nonascii:"not plain printable ASCII" backslash:"not plain printable ASCII" \
+    unpacked-over:"unpacks to more than 2 MiB" unpacked-split-over:"unpacks to more than 2 MiB" \
+    members-over:"more than 50 members"; do
+    a=${f%%:*}
+    refused "sync lim" "${f#*:}" "$fx/$a.tgz"
+    absent "$root/lim" "$a.tgz left a tree"
+    absent "$root/lim.orig" "$a.tgz left a copy"
+  done
+  accepted "sync lim" "synced" "$fx/unpacked-exact.tgz"
+  accepted "sync lim" "synced" "$fx/members-exact.tgz"
+  [ "$(ls "$root/lim" | wc -l)" -eq 50 ] || bad "members-exact.tgz not unpacked completely"
 
   # fetch: the allowlist, the private repository, git's configuration.
   newhome
@@ -219,6 +235,31 @@ EOF
   return "$failed"
 }
 
+# The private fetch must not read the user's git configuration either: here
+# it rewrites the (ssh) URL of the private repository to nothing. Control:
+# git itself follows the rewrite, and without it the fetch works. The gate
+# under test is $gate; the private repository is reached through a fake ssh
+# that runs the command locally (fake_ssh).
+private_hardening() {
+  newhome
+  url=ssh://localhost$dir_src/src.git
+  if ! GIT_SSH_COMMAND=$fake_ssh git ls-remote "$url" >/dev/null 2>&1; then
+    bad "control: the fake ssh does not reach the repository"
+  fi
+  cat >"$HOME/.gitconfig" <<EOF
+[url "file:///nonexistent/"]
+	insteadOf = ssh://localhost/
+EOF
+  if GIT_SSH_COMMAND=$fake_ssh git ls-remote "$url" >/dev/null 2>&1; then
+    bad "control: the insteadOf rewrite does not work, the private hardening test proves nothing"
+  fi
+  run "fetch h main"
+  if [ "$rc" -ne 0 ] || [ ! -e "$root/h/f.txt" ]; then
+    bad "private fetch read the user's git configuration: $(head -c 300 "$work/err")"
+  fi
+  return 0
+}
+
 # Things that need a different configuration: run once, with the real gates.
 extras() {
   failed=0
@@ -239,6 +280,13 @@ extras() {
   accepted "reads" "SECRET" "$work/in"
   run "noin" "$work/in"
   [ ! -s "$work/out" ] || bad "a command without stdin read the client's: $(cat "$work/out")"
+
+  # extraPath: every entry is one quoted word, nothing in it is run.
+  newhome
+  accepted "selftest" "agent-gate ok"
+  ! grep -qF pwned "$work/err" || bad "an extraPath entry was run: $(cat "$work/err")"
+  accepted "showpath" ':/nonexistent/odd dir:/nonexistent/$(echo pwned >&2)x'
+  ! grep -qF pwned "$work/err" || bad "an extraPath entry was run: $(cat "$work/err")"
 
   # clean and cleanall.
   newhome
@@ -295,6 +343,8 @@ extras() {
   [ "$rc" -ne 0 ] || bad "fetch of a missing branch succeeded"
   absent "$root/q" "failed fetch left a tree"
   refused "fetch q main notlisted" "repo not allowed: notlisted"
+  gate=$gate_private
+  private_hardening || failed=1
 
   # Directories.
   gate=$gate_relative
@@ -374,7 +424,28 @@ mutate limit 's/head -c \$((max_upload + 1))/head -c "$max_upload"/' "reading on
 mutate gitconfig 's/GIT_CONFIG_GLOBAL=\/dev\/null //' "ignoring the user's git configuration in fetch"
 mutate allowlist 's/\*) die "repo not allowed: \$repo" ;;/*) url=https:\/\/127.0.0.1:1\/other.git ;;/' "the repo allowlist"
 mutate log 's/safe=\${safe\/\/\[^ -~\]\/?}/true/' "sanitising the log line"
+mutate ascii 's/die "archive has a name that is not plain printable ASCII"/true/' "the printable ASCII names rule"
+mutate unpacked 's/\[\[ \$total -le \$max_unpacked \]\]/true/' "the limit on the unpacked size"
+mutate members 's/\[\[ \$members -le [0-9]* \]\]/true/' "the limit on the number of members"
 mutate overwrite 's/die "not a synced tree: \$name"/true/' "only replacing trees of our own"
+# The same for the private branch of fetch: the gate for the private
+# repository with only its git configuration line removed.
+m=$work/mutant-privgitconfig
+cp --no-preserve=mode "$gate_private" "$m"
+chmod +x "$m"
+sed -i -e 's/GIT_CONFIG_GLOBAL=\/dev\/null GIT_CONFIG_SYSTEM=\/dev\/null \\$/X_UNUSED=1 \\/' "$m"
+if cmp -s "$gate_private" "$m"; then
+  echo "mutation (privgitconfig) changed nothing: the pattern no longer matches the gate"
+  exit 1
+fi
+gate=$m
+failed=0
+private_hardening >"$work/mutant-privgitconfig.log" 2>&1
+if [ "$failed" -eq 0 ] && ! grep -q '^FAIL' "$work/mutant-privgitconfig.log"; then
+  echo "mutation (privgitconfig) SURVIVED: the test passes without: ignoring the git configuration in the private fetch"
+  exit 1
+fi
+echo "mutation (privgitconfig) rejected: ignoring the git configuration in the private fetch"
 echo "all mutations rejected"
 rm -rf "$dir_src" "$dir_abs_scratch" "$dir_abs_log" "$dir_hm_cache" "$dir_hm_state"
 touch "$out"
