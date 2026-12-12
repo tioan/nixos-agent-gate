@@ -47,7 +47,9 @@ let
       ++ extraModules;
     }).config;
 
-  scratchRoot = "/tmp/agent-gate-dispatcher-test";
+  # Placeholder: the paths are baked into the scripts at eval time, the test
+  # replaces it with a directory of the build itself (no fixed /tmp path).
+  scratchRoot = "/agent-gate-test-root";
   srcDir = "${scratchRoot}/src";
 
   base = {
@@ -181,6 +183,7 @@ pkgs.runCommand "agent-gate-dispatcher"
     gate_abs = gateOf absolute;
     gate_hm = gateOf hm;
     gate_hmrel = gateOf hmRelative;
+    placeholder = scratchRoot;
     dir_src = srcDir;
     dir_abs_scratch = "${scratchRoot}/scratch";
     dir_abs_log = "${scratchRoot}/log";

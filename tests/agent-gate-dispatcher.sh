@@ -26,6 +26,26 @@ mkdir -p "$fx"
 limit=$((1024 * 1024))
 python3 "$fixtures" "$fx" "$limit" || exit 1
 
+# The gates with absolute directories were built with a placeholder root.
+# Point them (and the dir_* variables) at a directory of this build.
+troot=$work/dirs
+mkdir -p "$troot"
+for v in dir_src dir_abs_scratch dir_abs_log dir_hm_cache dir_hm_state; do
+  eval "$v=\${$v/#\$placeholder/\$troot}"
+done
+patch_gate() { # <variable holding the gate path>
+  eval "src=\$$1"
+  sed "s|$placeholder|$troot|g" "$src" >"$work/patched-$1"
+  chmod +x "$work/patched-$1"
+  if grep -q "$placeholder" "$work/patched-$1"; then
+    echo "patch_gate: placeholder left in $1"
+    exit 1
+  fi
+  eval "$1=$work/patched-$1"
+}
+patch_gate gate_private
+patch_gate gate_abs
+patch_gate gate_hm
 # A repository with one branch, for fetch (and for the control of the
 # hardening test). Built where the gates expect it: $dir_src.
 rm -rf "$dir_src"
