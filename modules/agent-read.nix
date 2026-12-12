@@ -194,6 +194,17 @@ in
       description = "Name of the system user the key logs in as.";
     };
 
+    package = lib.mkOption {
+      type = lib.types.package;
+      readOnly = true;
+      default = script;
+      defaultText = lib.literalMD "the forced command (`bin/agent-read`)";
+      description = ''
+        The script the key line runs, read-only. Tests run it without a VM
+        (`SSH_ORIGINAL_COMMAND=... <package>/bin/agent-read`).
+      '';
+    };
+
     authorizedKeys = lib.mkOption {
       type = lib.types.listOf lib.types.singleLineStr;
       default = [ ];

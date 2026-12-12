@@ -119,7 +119,8 @@ networking and units that need hardware stay in the host's own extension module.
 |---|---|
 | `agent-read` | Answers, allowlist, refused words, no forwarding, `from=`. |
 | `agent-test` | `ssh-ng` builds as an untrusted client, a container test against a local registry, the lock, VM plumbing, refused requests, `clean`. |
-| `agent-test-isolation` | The network rules range by range for the user and for the build users, real fixed-output builds, IPv6, loopback, `hiddenPaths` (also for the user's subordinate uids), `denyAddresses`. |
+| `agent-test-isolation` | The network rules range by range for the user and for the build users, real fixed-output builds (builder program and `builtin:fetchurl`), IPv6, loopback, `hiddenPaths` (also for the user's subordinate uids), `denyAddresses`. |
+| `dispatcher` | The forced commands of `agent-read` and `agent-test` (their read-only `package` options) without a VM, with stubs for curl, logger, ssh, podman, systemctl and nix: every refused request exits 64 and reaches no tool, every accepted one makes the expected call. |
 | `agent-vm` | The module builds to `bin/run-<host>-vm`; the key unit turns `agent_vm_key=` into an authorized key. |
 
 The VM tests need KVM.
