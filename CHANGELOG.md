@@ -12,3 +12,8 @@ First version, taken from a private NixOS configuration and made generic.
 - `agent-test`: new options `denyAddresses` (extra refused IPv4 addresses and ranges, e.g. the host's public address against NAT reflection) and `allowAllNixUsers` (keeps `"*"` in `nix.settings.allowed-users`).
 - `agent-test`: assertions that `nix.settings.auto-allocate-uids` is off and `build-users-group` is `nixbld`.
 - `nixpkgs` follows `nixos-26.11`; the container test registry uses `virtualisation.containers.registries.settings`.
+- `agent-gate` as `nixosModules.agent-gate` and `darwinModules.agent-gate`: one SSH key that runs `selftest`, `sync`, `fetch`, `clean`, `cleanall` and the commands defined in `services.agentGate.commands`, and nothing else. The word check on every argument comes first and cannot be turned off.
+- `agent-gate`: options `user`, `authorizedKeys`, `from`, `scratchDir`/`logDir` (XDG defaults, home-manager's directories if present, relative or empty counts as unset), `uploadLimit`, `extraPath`, `fetch.publicRepos`, `fetch.private`, and the read-only `package` (the dispatcher; the dispatcher tests need it).
+- `agent-gate`: an upload over the limit is refused instead of cut short, a request's non-printable characters are replaced in the log, `sync` and `fetch` replace only trees of their own, and an archive with a `.git` is refused.
+- `checks`: `agent-gate` (VM test, two nodes), `agent-gate-dispatcher` (no VM, `x86_64-linux` and `aarch64-darwin`, with removed-protection copies that must fail), `agent-gate-darwin-eval` and `agent-gate-broken-from`, `-restrict`, `-allowlist` (the VM test with a protection broken on purpose).
+- New inputs `nixpkgs-darwin` and `nix-darwin` (`nix-darwin-26.11`), used by the nix-darwin check only.
