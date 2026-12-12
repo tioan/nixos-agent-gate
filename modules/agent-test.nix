@@ -49,7 +49,10 @@
 #     over ssh-ng would already have reached the LAN or a VPN. This also
 #     covers the host's own fixed-output builds, which fetch from the
 #     internet only;
-#   - hiddenPaths get an ACL entry for the user without any rights.
+#   - hiddenPaths get an ACL entry for the user without any rights and lose
+#     the rights of "other": rootless Podman maps the user's subordinate
+#     uids (setuid newuidmap), and code running as the user can act as
+#     one of them; no ACL names those 65536 uids, so they count as "other".
 # Whoever holds the key can run any code as this user (that is what running
 # an image or a VM means) and any sandboxed build.
 #
@@ -411,7 +414,43 @@ in
       type = lib.types.listOf lib.types.path;
       default = [ ];
       example = [ "/data" ];
-      description = "Directories the user gets no rights on (an ACL entry u:<user>:---).";
+      description = ''
+        Paths the user gets no rights on: an ACL entry `u:<user>:---` and
+        `o::---`. The second part matters: code running as the user can act
+        as one of its subordinate uids (rootless Podman, `newuidmap`), which
+        no ACL entry names, so they get the rights of "other". Other users
+        therefore lose access to these paths unless they own them, are in
+        their group or have an ACL entry. Applied to the path itself (a
+        directory hides its content); set by systemd-tmpfiles.
+      '';
+    };
+
+    denyAddresses = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "[0-9]{1,3}(\\.[0-9]{1,3}){3}(/[0-9]{1,2})?");
+      default = [ ];
+      example = [
+        "198.51.100.7"
+        "198.51.100.0/28"
+      ];
+      description = ''
+        IPv4 addresses or ranges the user and the build users may not reach,
+        on top of the private ranges. Use it for the host's own public
+        address and the network's: a router that does NAT reflection
+        (hairpin) sends a connection to the public address back into the LAN.
+      '';
+    };
+
+    allowAllNixUsers = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        The module sets `nix.settings.allowed-users = [ "<user>" ]`. That
+        replaces the NixOS default `[ "*" ]`, so on a host without a list
+        of its own every other non-trusted user loses access to the
+        nix-daemon. Set this to add `"*"` again. (A host that defines its
+        own `allowed-users` has its entries merged with the module's and
+        needs nothing.)
+      '';
     };
 
     outputMaxBytes = lib.mkOption {
@@ -471,6 +510,17 @@ in
       {
         assertion = config.networking.nftables.enable;
         message = "services.agentTest: the network rules need networking.nftables.enable";
+      }
+      {
+        # With auto-allocate-uids the builds run under uids and gids from an
+        # automatic range, not as nixbld: the build-user rule would match
+        # nothing and a fixed-output build would reach the LAN.
+        assertion = (config.nix.settings."auto-allocate-uids" or false) != true;
+        message = "services.agentTest: nix.settings.auto-allocate-uids must be off - the build-user network rule matches the group nixbld only";
+      }
+      {
+        assertion = (config.nix.settings."build-users-group" or "nixbld") == "nixbld";
+        message = "services.agentTest: nix.settings.build-users-group must be nixbld - the network rule matches that group";
       }
     ];
 
@@ -584,7 +634,9 @@ in
     # daemon's socket, so the user must be among allowed-users (merged with
     # a host's own list, e.g. root and @wheel). Allowed
     # to connect, not trusted: trusted-users stays as it is.
-    nix.settings.allowed-users = [ cfg.user ];
+    # Careful: a definition replaces the NixOS default [ "*" ] (see
+    # allowAllNixUsers).
+    nix.settings.allowed-users = [ cfg.user ] ++ lib.optional cfg.allowAllNixUsers "*";
 
     # Builds of an ssh-ng client run in the daemon, not as the user. The
     # same caps hold for the host's own builds: no cost while its system
@@ -595,7 +647,7 @@ in
     };
 
     systemd.tmpfiles.settings."10-${cfg.user}-hidden" = lib.genAttrs cfg.hiddenPaths (_: {
-      "a+".argument = "u:${cfg.user}:---";
+      "a+".argument = "u:${cfg.user}:---,o::---";
     });
 
     # Internet only, for the user and so for pasta (containers) and QEMU's
@@ -619,7 +671,9 @@ in
           oifname "lo" reject
           meta nfproto ipv6 reject
           fib daddr type local reject
-          ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } reject
+          ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3${
+            lib.concatMapStrings (a: ", ${a}") cfg.denyAddresses
+          } } reject
         }
       '';
     };

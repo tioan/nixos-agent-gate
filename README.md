@@ -56,7 +56,8 @@ services.agentTest = {
   enable = true;
   authorizedKeys = [ "ssh-ed25519 AAAA... agent-test" ];
   from = [ "10.0.0.0/8" ];
-  hiddenPaths = [ "/srv/private" ]; # an ACL entry without any rights
+  hiddenPaths = [ "/srv/private" ]; # no rights for the user, none for "other"
+  # denyAddresses = [ "198.51.100.7" ]; # the host's own public address, see below
 };
 networking.nftables.enable = true; # required: the network rules
 ```
@@ -75,6 +76,25 @@ What keeps the user in bounds, besides the word checks:
   afterwards.
 - One container test at a time, none while a VM test builds; at most `maxVms`
   VMs, each stopped after `vm.maxRuntime`.
+
+Things to know before you enable it:
+- `hiddenPaths` sets `u:<user>:---` and `o::---` on each path. The second part
+  is needed: code running as the user can act as one of its subordinate uids
+  (rootless Podman, setuid `newuidmap`), and no ACL names those 65536 uids, so
+  they count as "other". Other users lose access to a hidden path unless they
+  own it, share its group or have an ACL entry.
+- `denyAddresses` takes IPv4 addresses or ranges that are refused on top of
+  the private ranges. Put the host's own public address and the network's
+  there: a router that does NAT reflection (hairpin) sends a connection to the
+  public address back into the LAN, which counts as "internet" otherwise. Do not
+  list addresses inside the built-in ranges; nftables rejects overlapping
+  intervals.
+- The build-user rule matches the group `nixbld`. The module asserts that
+  `nix.settings.auto-allocate-uids` is off and `build-users-group` is `nixbld`.
+- The module sets `nix.settings.allowed-users = [ "<user>" ]`, which replaces
+  the NixOS default `[ "*" ]`: on a host without a list of its own, other
+  non-trusted users lose access to the nix-daemon. Set
+  `services.agentTest.allowAllNixUsers = true` to add `"*"` again.
 
 Whoever holds the key can run any code as this user (that is what running an
 image or a VM means) and any sandboxed build. The key's protection is the
@@ -99,7 +119,7 @@ networking and units that need hardware stay in the host's own extension module.
 |---|---|
 | `agent-read` | Answers, allowlist, refused words, no forwarding, `from=`. |
 | `agent-test` | `ssh-ng` builds as an untrusted client, a container test against a local registry, the lock, VM plumbing, refused requests, `clean`. |
-| `agent-test-isolation` | The network rules range by range for the user and for the build users, real fixed-output builds, IPv6, loopback, `hiddenPaths`. |
+| `agent-test-isolation` | The network rules range by range for the user and for the build users, real fixed-output builds, IPv6, loopback, `hiddenPaths` (also for the user's subordinate uids), `denyAddresses`. |
 | `agent-vm` | The module builds to `bin/run-<host>-vm`; the key unit turns `agent_vm_key=` into an authorized key. |
 
 The VM tests need KVM.

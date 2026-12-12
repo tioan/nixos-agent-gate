@@ -87,7 +87,12 @@ pkgs.testers.runNixOSTest {
       listenAddress = "127.0.0.1";
       port = 5000;
     };
-    virtualisation.containers.registries.insecure = [ "127.0.0.1:5000" ];
+    virtualisation.containers.registries.settings.registry = [
+      {
+        location = "127.0.0.1:5000";
+        insecure = true;
+      }
+    ];
     systemd.services.web-self = web 8001;
     environment.systemPackages = [
       pkgs.curl

@@ -17,9 +17,12 @@
 #    "internet" that fails on the wrong hash only;
 #  - ranges nothing can listen on (0/8, 224/3) are checked in the loaded
 #    ruleset;
+#  - denyAddresses: a single address and a range in the "internet" are
+#    refused, a neighbour address stays open;
 #  - hiddenPaths: a directory, a nested directory and a file, a file created
-#    later; a user without the ACL entry reads them, so the entry is what
-#    stops the agent's user.
+#    later; their owner reads them, so the ACL entry is what stops the
+#    agent's user - and so does `o::---` for the user's
+#    subordinate uids (rootless Podman's `newuidmap`), which no ACL names.
 # No secrets. Run with `nix build .#checks.x86_64-linux.agent-test-isolation`.
 { pkgs }:
 let
@@ -92,6 +95,14 @@ pkgs.testers.runNixOSTest {
           address = "203.0.113.9";
           prefixLength = 24;
         }
+        {
+          address = "198.51.100.2";
+          prefixLength = 24;
+        }
+        {
+          address = "198.51.101.2";
+          prefixLength = 24;
+        }
       ]
       ++ pkgs.lib.concatMap (r: addrs r 2) ranges;
       ipv6.addresses = [
@@ -127,16 +138,25 @@ pkgs.testers.runNixOSTest {
       };
     };
     system.extraDependencies = [ pkgs.busybox ];
+    # A world-readable file outside hiddenPaths: proves a subuid process
+    # works at all before it is refused the hidden ones.
+    environment.etc."agent-open".text = "OPEN";
+    # Owns the hidden paths: the control that reads them.
+    users.users.keeper = {
+      isSystemUser = true;
+      group = "keeper";
+    };
+    users.groups.keeper = { };
     environment.systemPackages = [
       pkgs.acl
       pkgs.curl
     ];
     systemd.tmpfiles.rules = [
-      "d /data 0755 root root -"
-      "f /data/secret 0644 root root - TOPSECRET"
-      "d /srv/vault 0755 root root -"
-      "f /srv/vault/key 0644 root root - SECRET2"
-      "f /var/hidden.txt 0644 root root - SECRET3"
+      "d /data 0755 keeper keeper -"
+      "f /data/secret 0644 keeper keeper - TOPSECRET"
+      "d /srv/vault 0755 keeper keeper -"
+      "f /srv/vault/key 0644 keeper keeper - SECRET2"
+      "f /var/hidden.txt 0644 keeper keeper - SECRET3"
     ];
     services.agentTest = {
       enable = true;
@@ -144,6 +164,10 @@ pkgs.testers.runNixOSTest {
       scratchSize = "1G";
       memoryMax = "1G";
       allowLoopbackPorts = [ 5000 ];
+      denyAddresses = [
+        "198.51.100.1"
+        "198.51.101.0/24"
+      ];
       hiddenPaths = [
         "/data"
         "/srv/vault"
@@ -158,6 +182,18 @@ pkgs.testers.runNixOSTest {
       ipv4.addresses = [
         {
           address = "203.0.113.1";
+          prefixLength = 24;
+        }
+        {
+          address = "198.51.100.1";
+          prefixLength = 24;
+        }
+        {
+          address = "198.51.100.3";
+          prefixLength = 24;
+        }
+        {
+          address = "198.51.101.1";
           prefixLength = 24;
         }
       ]
@@ -253,6 +289,14 @@ pkgs.testers.runNixOSTest {
         # Root is not under the rules.
         reached("root", "http://127.0.0.1:5001/")
 
+    with subtest("denyAddresses: a single address and a range, not the neighbour"):
+        for user in users:
+            refused(user, "http://198.51.100.1:8000/")
+            refused(user, "http://198.51.101.1:8000/")
+            reached(user, "http://198.51.100.3:8000/")
+        reached("root", "http://198.51.100.1:8000/")
+        reached("root", "http://198.51.101.1:8000/")
+
     with subtest("IPv6 is refused"):
         for user in users:
             refused(user, "http://[fd00:1::1]:8006/")
@@ -287,12 +331,29 @@ pkgs.testers.runNixOSTest {
     with subtest("hiddenPaths: the ACL entry is what stops the agent's user"):
         server.succeed("echo LATER > /data/later")
         for path in ["/data/secret", "/data/later", "/srv/vault/key", "/var/hidden.txt"]:
-            server.succeed(f"runuser -u nobody -- cat {path}")
+            server.succeed(f"runuser -u keeper -- cat {path}")
             server.fail(f"runuser -u agent-test -- cat {path}")
         for d in ["/data", "/srv/vault"]:
-            server.succeed(f"runuser -u nobody -- ls {d}")
+            server.succeed(f"runuser -u keeper -- ls {d}")
             server.fail(f"runuser -u agent-test -- ls {d}")
         for path in ["/data", "/srv/vault", "/var/hidden.txt"]:
             server.succeed(f"getfacl -p {path} | grep -Fx 'user:agent-test:---'")
+            server.succeed(f"getfacl -p {path} | grep -Fx 'other::---'")
+
+    with subtest("hiddenPaths: the user's subordinate uids are refused, too"):
+        # Code running as agent-test can map uid 1000000+ with the setuid
+        # newuidmap (rootless Podman does) and act as it; no ACL names it.
+        server.wait_for_unit("user@2020.service")
+        env = "HOME=/var/lib/agent-test/home XDG_RUNTIME_DIR=/run/user/2020"
+        def subuid(cmd):
+            return (
+              f"runuser -u agent-test -- env {env} podman unshare "
+              f"setpriv --reuid=1 --regid=1 --clear-groups {cmd}"
+            )
+        # The control: inside the namespace the process is uid 1 (host uid 1000000) and reads an open file.
+        assert server.succeed(subuid("id -u")).strip() == "1"
+        server.succeed(subuid("cat /etc/agent-open"))
+        for path in ["/data/secret", "/data/later", "/srv/vault/key", "/var/hidden.txt"]:
+            server.fail(subuid(f"cat {path}"))
   '';
 }
