@@ -213,15 +213,16 @@ let
                     die "archive has links or special files"
                   fi
                   # The tree gets its own .git below; one from the archive
-                  # could carry git configuration that runs programs.
-                  if grep -Eq '(^|/)\.git(/|$)' <<<"$names"; then
+                  # could carry git configuration that runs programs. Case-insensitive:
+                  # on APFS `.GIT` is the same directory.
+                  if grep -Eiq '(^|/)\.git(/|$)' <<<"$names"; then
                     die "archive has a .git"
                   fi
                   rm -rf "''${root:?}/$name" "''${root:?}/$name.orig"
                   mkdir -p "$root/$name"
                   tar -xzf "$archive" -C "$root/$name" --no-same-owner --no-same-permissions --exclude='._*'
                   git -C "$root/$name" init -q
-                  git -C "$root/$name" add -A
+                  git -C "$root/$name" -c core.fsmonitor=false -c core.hooksPath=/dev/null add -A
                   cp -R "$root/$name" "$root/$name.orig"
                 }
                 case "$cmd" in
@@ -331,7 +332,7 @@ in
     from = lib.mkOption {
       type = lib.types.listOf (lib.types.strMatching "[0-9a-fA-F.:/*?]+");
       default = [ ];
-      example = [ "10.203.0.0/22" ];
+      example = [ "192.0.2.0/24" ];
       description = ''
         Source address patterns for the key's `from=` option (CIDR or
         sshd patterns). Empty: no `from=`, the key works from anywhere sshd

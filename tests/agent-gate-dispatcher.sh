@@ -139,7 +139,7 @@ suite() {
   # sync: what must be refused leaves no tree (and nothing outside it).
   for f in dotdot:"absolute or .." dotdot-nested:"absolute or .." dotdot-dir:"absolute or .." \
     absolute:"absolute or .." symlink:"links or special" hardlink:"links or special" \
-    fifo:"links or special" chardev:"links or special" dotgit:"has a .git" dotgit-nested:"has a .git"; do
+    fifo:"links or special" chardev:"links or special" dotgit:"has a .git" dotgit-upper:"has a .git" dotgit-nested:"has a .git"; do
     a=${f%%:*}
     refused "sync bad" "${f#*:}" "$fx/$a.tgz"
     absent "$root/bad" "$a.tgz left a tree"

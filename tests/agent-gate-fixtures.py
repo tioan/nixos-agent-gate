@@ -86,6 +86,7 @@ write(
     tgz([reg("a.txt"), other("dev", tarfile.CHRTYPE, devmajor=1, devminor=3)]),
 )
 write("dotgit.tgz", tgz([reg("a.txt"), reg(".git/config", b"[core]\n")]))
+write("dotgit-upper.tgz", tgz([reg("a.txt"), reg(".GIT/config", b"[core]\n\tfsmonitor = false\n")]))
 write("dotgit-nested.tgz", tgz([reg("sub/.git/config", b"[core]\n")]))
 write("garbage.tgz", b"this is not an archive\n")
 
