@@ -35,6 +35,8 @@
         agent-read = import ./tests/agent-read.nix { inherit pkgs; };
         agent-test = import ./tests/agent-test.nix { inherit pkgs; };
         agent-test-isolation = import ./tests/agent-test-isolation.nix { inherit pkgs; };
+        # No VM: the forced commands of agent-read and agent-test against stubs.
+        dispatcher = import ./tests/dispatcher.nix { inherit pkgs nixpkgs; };
         # No VM: the module builds to a run script, the key unit works.
         agent-vm = import ./tests/agent-vm.nix { inherit pkgs nixpkgs; };
         # agent-gate: a NixOS VM test with two nodes; the dispatcher without

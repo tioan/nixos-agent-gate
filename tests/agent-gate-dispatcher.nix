@@ -90,6 +90,9 @@ let
     noin = {
       script = "cat";
     };
+    showorig = {
+      script = ''echo "''${SSH_ORIGINAL_COMMAND-unset}"'';
+    };
     showpath = {
       script = ''echo "$PATH"'';
     };

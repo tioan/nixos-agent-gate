@@ -345,6 +345,17 @@ in
       description = "Fixed uid: the user slice and the nftables rules name it.";
     };
 
+    package = lib.mkOption {
+      type = lib.types.package;
+      readOnly = true;
+      default = script;
+      defaultText = lib.literalMD "the forced command (`bin/agent-test`)";
+      description = ''
+        The script the key line runs, read-only. Tests run it without a VM
+        (`SSH_ORIGINAL_COMMAND=... <package>/bin/agent-test`).
+      '';
+    };
+
     authorizedKeys = lib.mkOption {
       type = lib.types.listOf lib.types.singleLineStr;
       default = [ ];

@@ -12,9 +12,10 @@
 #    (CGNAT, where many VPNs live), 169.254/16, 198.18/15, 192.0.0/24, every
 #    own address of the server, its loopback (except DNS and the forward
 #    ports) and all of IPv6; allowed is the internet (203.0.113.0/24 here);
-#  - two real fixed-output builds, as the build users run them: one to the
-#    VPN range, one to the server's own address, and a control to the
-#    "internet" that fails on the wrong hash only;
+#  - real fixed-output builds, as the build users run them (a builder
+#    program, and `builtin:fetchurl` inside the daemon): one to the VPN range,
+#    one to the server's own address, and a control to the "internet" that
+#    fails on the wrong hash only;
 #  - ranges nothing can listen on (0/8, 224/3) are checked in the loaded
 #    ruleset;
 #  - denyAddresses: a single address and a range in the "internet" are
@@ -327,6 +328,26 @@ pkgs.testers.runNixOSTest {
         for url in ["http://100.64.1.1:8000/hostname", "http://203.0.113.2:8001/hostname"]:
             out = fod(url)
             assert "FOD-BLOCKED" in out and "hash mismatch" not in out, f"{url}:\n{out}"
+
+    with subtest("builtin:fetchurl runs as a build user, too"):
+        # What fetchurl does in a stdenv-less bootstrap and nixpkgs' fetchurlBoot:
+        # the daemon fetches inside the build, no builder program of ours.
+        server.succeed(
+          "cat > /tmp/fodb.nix <<'EOF'\n"
+          "{ url }: import <nix/fetchurl.nix> {\n"
+          "  inherit url;\n"
+          "  sha256 = \"0000000000000000000000000000000000000000000000000000\";\n"
+          "}\n"
+          "EOF"
+        )
+        def fodb(url):
+            return server.fail(f"nix-build --option download-attempts 1 --no-out-link /tmp/fodb.nix --argstr url '{url}' 2>&1")
+        # The control: downloaded, then only the wrong hash fails.
+        out = fodb("http://203.0.113.1:8000/hostname")
+        assert "hash mismatch" in out, out
+        for url in ["http://100.64.1.1:8000/hostname", "http://203.0.113.2:8001/hostname"]:
+            out = fodb(url)
+            assert "hash mismatch" not in out and "unable to download" in out, f"{url}:\n{out}"
 
     with subtest("hiddenPaths: the ACL entry is what stops the agent's user"):
         server.succeed("echo LATER > /data/later")

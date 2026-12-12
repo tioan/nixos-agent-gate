@@ -219,7 +219,8 @@ The size of an upload, the total size of what it unpacks to (`unpackedLimit`, de
 |---|---|
 | `agent-read` | Answers, allowlist, refused words, no forwarding, `from=`. |
 | `agent-test` | `ssh-ng` builds as an untrusted client, a container test against a local registry, the lock, VM plumbing, refused requests, `clean`. |
-| `agent-test-isolation` | The network rules range by range for the user and for the build users, real fixed-output builds, IPv6, loopback, `hiddenPaths` (also for the user's subordinate uids), `denyAddresses`. |
+| `agent-test-isolation` | The network rules range by range for the user and for the build users, real fixed-output builds (builder program and `builtin:fetchurl`), IPv6, loopback, `hiddenPaths` (also for the user's subordinate uids), `denyAddresses`. |
+| `dispatcher` | The forced commands of `agent-read` and `agent-test` (their read-only `package` options) without a VM, with stubs for curl, logger, ssh, podman, systemctl and nix: every refused request exits 64 and reaches no tool, every accepted one makes the expected call. |
 | `agent-vm` | The module builds to `bin/run-<host>-vm`; the key unit turns `agent_vm_key=` into an authorized key. |
 
 | `agent-gate-dispatcher` | The gate's script without a VM, also on `aarch64-darwin`: invalid words, unknown commands, archives with `..`, absolute paths, links, special files, a `.git` or names that are not printable ASCII, the upload limit to the byte, the unpacked size and member limits, `clean`/`cleanall`, `fetch` (allowlist, private repository over a fake ssh, the user's git configuration ignored for both), `extraPath` quoting, the command table, directory resolution. Then the same tests against copies of the script with one protection removed each (the word check, the path, link and `.git` refusals, the size limits, the name rule, git hardening (public and private), the allowlist, log sanitising, tree replacement); each copy has to fail. |

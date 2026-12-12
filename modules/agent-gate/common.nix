@@ -118,6 +118,8 @@ let
         [[ ''${#args[@]} -ge ${toString (c.minArgs + 1)} ]] || die "missing argument"
         ${maxCheck c}
         export AGENT_GATE_ROOT="$root"
+        # The script gets the checked words only, not the raw request.
+        unset SSH_ORIGINAL_COMMAND
         exec ${lib.getExe commandScripts.${n}} "''${args[@]:1}"${
           lib.optionalString (!c.stdin) " </dev/null"
         }

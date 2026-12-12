@@ -136,6 +136,11 @@ suite() {
   done
   absent "$root/;" "sync with an invalid word made a tree"
 
+  # A table command must not see the raw request (it would bypass the word
+  # check): SSH_ORIGINAL_COMMAND is gone in its script.
+  newhome
+  accepted "showorig" "unset"
+
   # A newline in the request does not make a second log line, and the
   # request after it does not run.
   newhome
@@ -424,6 +429,7 @@ mutate limit 's/head -c \$((max_upload + 1))/head -c "$max_upload"/' "reading on
 mutate gitconfig 's/GIT_CONFIG_GLOBAL=\/dev\/null //' "ignoring the user's git configuration in fetch"
 mutate allowlist 's/\*) die "repo not allowed: \$repo" ;;/*) url=https:\/\/127.0.0.1:1\/other.git ;;/' "the repo allowlist"
 mutate log 's/safe=\${safe\/\/\[^ -~\]\/?}/true/' "sanitising the log line"
+mutate rawrequest 's/unset SSH_ORIGINAL_COMMAND/true/' "hiding the raw request from table commands"
 mutate ascii 's/die "archive has a name that is not plain printable ASCII"/true/' "the printable ASCII names rule"
 mutate unpacked 's/\[\[ \$total -le \$max_unpacked \]\]/true/' "the limit on the unpacked size"
 mutate members 's/\[\[ \$members -le [0-9]* \]\]/true/' "the limit on the number of members"
