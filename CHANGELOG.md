@@ -12,3 +12,6 @@ First version, taken from a private NixOS configuration and made generic.
 - `agent-test`: new options `denyAddresses` (extra refused IPv4 addresses and ranges, e.g. the host's public address against NAT reflection) and `allowAllNixUsers` (keeps `"*"` in `nix.settings.allowed-users`).
 - `agent-test`: assertions that `nix.settings.auto-allocate-uids` is off and `build-users-group` is `nixbld`.
 - `nixpkgs` follows `nixos-26.11`; the container test registry uses `virtualisation.containers.registries.settings`.
+- `agent-read` and `agent-test`: read-only option `package`, the forced command the key line runs.
+- `checks.x86_64-linux.dispatcher`: both forced commands run without a VM, against stubs for the tools they call.
+- `agent-test-isolation`: a `builtin:fetchurl` fixed-output build is refused the VPN range and the host's own address, as the builder-program one is.
