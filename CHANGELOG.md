@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.0 – 2026-12-13
 
 First version, taken from a private NixOS configuration and made generic.
 
